@@ -1,0 +1,21 @@
+[Unit]
+Description=AstrBot Cloud Relay
+After=network.target
+
+[Service]
+User=astrbot-cloud-relay
+Group=astrbot-cloud-relay
+StateDirectory=astrbot-cloud-relay
+StateDirectoryMode=0700
+UMask=0077
+WorkingDirectory=/opt/astrbot-cloud-relay
+ExecStart=/opt/astrbot-cloud-relay/.venv/bin/python /opt/astrbot-cloud-relay/server.py serve
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

@@ -2,6 +2,8 @@
 
 提供可持久化的 JSON 邮箱。插件、设备和消息渠道以主题和收件箱接入。
 
+[AstrBot 云中继插件](https://github.com/1972124398/astrbot_plugin_cloud_relay)
+
 ## 安装
 
 在 Linux 服务器安装 Python 3.11+、venv 和 curl，执行 `sudo bash install.sh`。服务由 systemd 启动并仅监听 `127.0.0.1:8788`。将仓库内 `nginx-location.conf` 加入现有的 Nginx HTTPS 站点，再验证配置并重载。把示例中的 `relay.example.com` 换成自己的 HTTPS 入口。
