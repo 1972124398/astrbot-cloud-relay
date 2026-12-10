@@ -21,11 +21,13 @@ curl -fsS https://relay.example.com/cloud-relay/health
 ```bash
 cd /opt/astrbot-cloud-relay
 sudo .venv/bin/python server.py add-client astrbot-main astrbot-main --consume
-sudo .venv/bin/python server.py add-client codex-laptop astrbot-main --topic codex.report
+sudo .venv/bin/python server.py add-client codex-laptop astrbot-main --topic codex.report --topic codex.task.update
 sudo .venv/bin/python server.py add-client harness-workstation astrbot-main --topic deepseek.report
+sudo .venv/bin/python server.py add-client astrbot-task-sender astrbot-main --route codex-laptop:codex.task
+sudo .venv/bin/python server.py add-client codex-laptop-consumer codex-laptop --consume
 ```
 
-两项位置参数依次为身份名称和允许访问的收件箱。凭据在发放时只输出一次，请通过可信渠道交给对应设备。云端保存令牌哈希。可重复指定 `--topic` 来开放多个发布主题，或授予 `--consume` 来读取和确认收件箱。使用 `remove-client 身份名称` 撤销凭据。授权变更在下次鉴权时生效。
+两项位置参数依次为身份名称和允许访问的收件箱。凭据在发放时只输出一次，请通过可信渠道交给对应设备。云端保存令牌哈希。可重复指定 `--topic` 来开放多个发布主题，或授予 `--consume` 来读取和确认收件箱。任务发布端使用 `--route 设备收件箱:codex.task`，服务端会拒绝未定向到授权收件箱的任务。使用 `remove-client 身份名称` 撤销凭据。授权变更在下次鉴权时生效。
 
 ## HTTP 协议 v1
 
@@ -33,8 +35,8 @@ sudo .venv/bin/python server.py add-client harness-workstation astrbot-main --to
 
 | 方法与路径 | 行为 |
 | --- | --- |
-| `GET /health` | 返回 `{"ok":true,"protocol":1}` |
-| `POST /v1/events` | 发布 `{"event_id":"task:123","topic":"codex.report","payload":{"kind":"codex_notice","content":"汇报正文"}}` |
+| `GET /health` | 返回协议版本与可用特性，例如 `directed-delivery` |
+| `POST /v1/events` | 发布 `{"event_id":"task:123","topic":"codex.report","payload":{"kind":"codex_notice","content":"汇报正文"}}`，任务可额外带 `"destination":"设备收件箱"` |
 | `GET /v1/inbox?after=0` | 返回当前凭据所绑定收件箱中序号大于 `after` 的最多 16 条未确认事件 |
 | `POST /v1/ack` | 确认至多 16 条已接收事件，例如 `{"sequences":[12,13]}` |
 

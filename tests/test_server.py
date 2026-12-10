@@ -36,6 +36,26 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
                 "topics": [],
                 "consume": True,
             },
+            "controller": {
+                "key_hash": digest("d" * 43),
+                "inbox": "astrbot-main",
+                "topics": ["codex.task"],
+                "consume": False,
+                "routes": {"laptop-inbox": ["codex.task"]},
+            },
+            "wrong_destination": {
+                "key_hash": digest("e" * 43),
+                "inbox": "astrbot-main",
+                "topics": ["codex.task"],
+                "consume": False,
+                "routes": {"other-inbox": ["codex.task"]},
+            },
+            "laptop-inbox": {
+                "key_hash": digest("f" * 43),
+                "inbox": "laptop-inbox",
+                "topics": [],
+                "consume": True,
+            },
         }
         write_clients(self.registry, self.clients)
         self.http = TestClient(TestServer(create_app(self.database, self.registry)))
@@ -94,6 +114,40 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(res.status, 401)
         async with self.http.get("/v1/inbox", headers=self.outsider) as res:
             self.assertEqual(res.status, 200)
+
+    async def test_directed_task_can_only_reach_an_explicitly_granted_inbox(self):
+        packet = {
+            "event_id": "codex-task:abc123abc123",
+            "topic": "codex.task",
+            "payload": {"job_id": "abc123abc123", "prompt": "做个小游戏"},
+        }
+        async with self.http.post(
+            "/v1/events",
+            json={**packet, "destination": "laptop-inbox"},
+            headers={"Authorization": "Bearer " + "d" * 43},
+        ) as response:
+            self.assertEqual(response.status, 202)
+        async with self.http.post(
+            "/v1/events",
+            json=packet,
+            headers={"Authorization": "Bearer " + "d" * 43},
+        ) as response:
+            self.assertEqual(response.status, 403)
+        async with self.http.post(
+            "/v1/events",
+            json={**packet, "destination": "astrbot-main"},
+            headers={"Authorization": "Bearer " + "d" * 43},
+        ) as response:
+            self.assertEqual(response.status, 403)
+        async with self.http.get(
+            "/v1/inbox", headers={"Authorization": "Bearer " + "b" * 43}
+        ) as response:
+            self.assertEqual((await response.json())["events"], [])
+        async with self.http.get(
+            "/v1/inbox", headers={"Authorization": "Bearer " + "f" * 43}
+        ) as response:
+            (event,) = (await response.json())["events"]
+            self.assertEqual(event["payload"], packet["payload"])
 
 
 class RetentionTests(unittest.TestCase):
