@@ -169,7 +169,9 @@ def create_app(database, clients_path):
         return identity
 
     async def health(request):
-        return web.json_response({"ok": True, "protocol": 1})
+        return web.json_response(
+            {"ok": True, "protocol": 1, "features": ["directed-delivery"]}
+        )
 
     async def publish(request):
         source, client = authenticate(request, "topics")
@@ -178,7 +180,7 @@ def create_app(database, clients_path):
             data.get(key) for key in ("event_id", "topic", "payload")
         )
         if (
-            set(data) != {"event_id", "topic", "payload"}
+            set(data) - {"event_id", "topic", "payload", "destination"}
             or not valid(EVENT_ID, event_id)
             or not valid(NAME, topic)
             or not isinstance(payload, dict)
@@ -186,7 +188,20 @@ def create_app(database, clients_path):
             raise web.HTTPBadRequest(text="Invalid event ID, topic or payload")
         if topic not in client["topics"]:
             raise web.HTTPForbidden()
-        seq, duplicate = store.put(client["inbox"], source, event_id, topic, payload)
+        inbox = client["inbox"]
+        if "destination" in data:
+            inbox = data["destination"]
+            if not valid(NAME, inbox):
+                raise web.HTTPBadRequest(text="Invalid destination")
+            if topic not in client.get("routes", {}).get(inbox, ()):
+                raise web.HTTPForbidden()
+        elif topic in {
+            item for topics in client.get("routes", {}).values() for item in topics
+        }:
+            raise web.HTTPForbidden(
+                text="This topic requires an authorized destination"
+            )
+        seq, duplicate = store.put(inbox, source, event_id, topic, payload)
         return web.json_response(
             {"seq": seq, "duplicate": duplicate}, status=200 if duplicate else 202
         )
@@ -261,6 +276,17 @@ def read_clients(path):
             or not isinstance(client.get("topics"), list)
             or not all(valid(NAME, topic) for topic in client["topics"])
             or type(client.get("consume")) is not bool
+            or not isinstance(client.get("routes", {}), dict)
+            or any(
+                not valid(NAME, inbox)
+                or not isinstance(topics, list)
+                or not topics
+                or any(
+                    not valid(NAME, topic) or topic not in client["topics"]
+                    for topic in topics
+                )
+                for inbox, topics in client.get("routes", {}).items()
+            )
         ):
             raise ValueError("Invalid client entry")
     return clients
@@ -300,7 +326,12 @@ def main():
     add.add_argument("name")
     add.add_argument("inbox")
     add.add_argument("--topic", action="append", default=[])
+    add.add_argument("--route", action="append", default=[], metavar="INBOX:TOPIC")
     add.add_argument("--consume", action="store_true")
+    route = commands.add_parser("set-route", help="Grant a topic to a directed inbox")
+    route.add_argument("name")
+    route.add_argument("inbox")
+    route.add_argument("topic")
     commands.add_parser("remove-client").add_argument("name")
     args = parser.parse_args()
     if args.command == "serve":
@@ -323,20 +354,36 @@ def main():
                 parser.error("Unknown client")
             write_clients(args.clients, clients)
             return
+        if args.command == "set-route":
+            client = clients.get(args.name)
+            if not client or not valid(NAME, args.inbox) or not valid(NAME, args.topic):
+                parser.error("Provide an existing client and valid inbox and topic")
+            routes = client.setdefault("routes", {})
+            routes[args.inbox] = sorted({*routes.get(args.inbox, []), args.topic})
+            client["topics"] = sorted({*client["topics"], args.topic})
+            write_clients(args.clients, clients)
+            return
+        routes = {}
+        for item in args.route:
+            inbox, _, topic = item.partition(":")
+            if not valid(NAME, inbox) or not valid(NAME, topic):
+                parser.error("Routes must use INBOX:TOPIC")
+            routes.setdefault(inbox, set()).add(topic)
         if (
             args.name in clients
             or not valid(NAME, args.name)
             or not valid(NAME, args.inbox)
             or not all(valid(NAME, item) for item in args.topic)
-            or not (args.topic or args.consume)
+            or not (args.topic or routes or args.consume)
         ):
             parser.error("Provide a new client name, inbox and at least one permission")
         token = secrets.token_urlsafe(32)
         clients[args.name] = {
             "key_hash": digest(token),
             "inbox": args.inbox,
-            "topics": sorted(set(args.topic)),
+            "topics": sorted(set(args.topic).union(*routes.values())),
             "consume": args.consume,
+            "routes": {inbox: sorted(topics) for inbox, topics in routes.items()},
         }
         write_clients(args.clients, clients)
     print(token)
